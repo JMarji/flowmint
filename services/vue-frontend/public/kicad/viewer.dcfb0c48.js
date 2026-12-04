@@ -1,6 +1,7 @@
 // KiCanvas stores viewer preferences in localStorage, which an opaque frame
 // cannot access. Keep those preferences in memory for this frame instead.
 const preferences = new Map()
+const bundleUrl = document.querySelector('script[data-kicanvas-bundle]').src
 Object.defineProperty(window, 'localStorage', {
   value: {
     getItem: key => preferences.get(String(key)) ?? null,
@@ -36,6 +37,12 @@ window.addEventListener('message', event => {
     report(viewer.hasAttribute('loaded') ? 'ready' : 'error')
   })
   observer.observe(viewer, { attributes: true, attributeFilter: ['loading', 'loaded'] })
-  window.addEventListener('unhandledrejection', () => report('error'))
+  // Browser extensions can reject promises inside this frame too. Only report
+  // asynchronous failures whose stack actually includes the viewer bundle.
+  window.addEventListener('unhandledrejection', ({ reason }) => {
+    if (typeof reason?.stack === 'string' && reason.stack.includes(bundleUrl + ':')) {
+      report('error')
+    }
+  })
   document.body.append(viewer)
 })
