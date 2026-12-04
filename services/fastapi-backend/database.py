@@ -228,5 +228,18 @@ def run_migrations():
                 ALTER TABLE flowmint.properties
                 ADD COLUMN IF NOT EXISTS mortgage_lender TEXT
             """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS flowmint.kicad_projects (
+                    id SERIAL PRIMARY KEY,
+                    user_id INTEGER NOT NULL REFERENCES flowmint.users(id) ON DELETE CASCADE,
+                    name TEXT NOT NULL,
+                    files JSONB NOT NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+            cur.execute("""
+                CREATE INDEX IF NOT EXISTS kicad_projects_owner_idx
+                ON flowmint.kicad_projects (user_id, id DESC)
+            """)
             conn.commit()
     logger.info("Migrations complete")

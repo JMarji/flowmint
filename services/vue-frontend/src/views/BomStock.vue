@@ -4,6 +4,7 @@
       <div><h1>BOM Stock Check</h1><p>Compare PCB components against live distributor inventory.</p></div>
       <div v-if="results.length" class="summary"><span><strong>{{ inStockCount }}</strong> in stock</span><span class="missing"><strong>{{ results.length-inStockCount }}</strong> unavailable</span></div>
     </header>
+    <KicadProjects />
     <section class="card">
       <div class="row"><div><h2>Import your BOM</h2><p>CSV headers: part number, quantity, reference, description</p></div><button class="link" @click="loadSample">Load sample</button></div>
       <label class="drop" :class="{dragging}" @dragover.prevent="dragging=true" @dragleave="dragging=false" @drop.prevent="onDrop">
@@ -29,6 +30,7 @@
 import {computed,ref} from 'vue'
 import api from '@/utils/api'
 import BomResultsList from '@/components/bom/BomResultsList.vue'
+import KicadProjects from '@/components/bom/KicadProjects.vue'
 const csvText=ref(''),providers=ref(['mouser','digikey']),results=ref([]),warnings=ref([]),checkedAt=ref(''),loading=ref(false),error=ref(''),dragging=ref(false)
 const inStockCount=computed(()=>results.value.filter(x=>x.in_stock).length)
 const parseRow=line=>{const out=[];let value='',quoted=false;for(let i=0;i<line.length;i++){const c=line[i];if(c==='"'&&quoted&&line[i+1]==='"'){value+='"';i++}else if(c==='"')quoted=!quoted;else if(c===','&&!quoted){out.push(value.trim());value=''}else value+=c}out.push(value.trim());return out}
