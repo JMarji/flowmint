@@ -51,12 +51,14 @@
           </select>
         </div>
       </div>
-      <div class="viewport" :class="{ empty: !fileContent }">
+      <div class="viewport" :class="{ empty: !selectedFile || viewerError }">
         <p v-if="!activeProject && !loadingProjects">Upload a KiCad project to view its board here.</p>
-        <p v-else-if="viewerStatus === 'loading'" class="viewer-message" role="status">Opening {{ selectedFile }}…</p>
+        <p v-else-if="viewerStatus === 'loading'" class="viewer-message" role="status">
+          {{ slowPreview ? 'Still opening' : 'Opening' }} {{ selectedFile }}…
+        </p>
         <p v-else-if="viewerError" class="viewer-message error" role="alert">{{ viewerError }}</p>
         <iframe
-          v-if="fileContent && !viewerError"
+          v-if="selectedFile && !viewerError"
           :key="activeProject.id + ':' + selectedFile"
           ref="viewerFrame"
           :title="'KiCad viewer for ' + selectedFile"
@@ -64,7 +66,6 @@
           sandbox="allow-scripts"
           referrerpolicy="no-referrer"
           :class="{ opening: viewerStatus !== 'ready' }"
-          @load="sendFile"
         ></iframe>
       </div>
     </div>
@@ -83,6 +84,7 @@ const selectedFile = ref('')
 const fileInput = ref(null)
 const projectName = ref('')
 const viewerFrame = ref(null)
+const frameReady = ref(false)
 const fileContent = ref('')
 const loadingProjects = ref(true)
 const listFailed = ref(false)
@@ -90,7 +92,8 @@ const uploading = ref(false)
 const projectError = ref('')
 const viewerStatus = ref('')
 const viewerError = ref('')
-let viewerTimeout
+const slowPreview = ref(false)
+let slowPreviewTimer
 
 const viewableFiles = computed(() => activeProject.value?.files.filter(
   file => file.endsWith('.kicad_pcb') || file.endsWith('.kicad_sch'),
@@ -152,7 +155,9 @@ async function uploadProject() {
 }
 
 watch([() => activeProject.value?.id, selectedFile], async ([projectId, filename], _, onCleanup) => {
-  clearTimeout(viewerTimeout)
+  clearTimeout(slowPreviewTimer)
+  slowPreview.value = false
+  frameReady.value = false
   fileContent.value = ''
   viewerError.value = ''
   if (!projectId || !filename) return
@@ -160,6 +165,7 @@ watch([() => activeProject.value?.id, selectedFile], async ([projectId, filename
   const controller = new AbortController()
   onCleanup(() => controller.abort())
   viewerStatus.value = 'loading'
+  slowPreviewTimer = setTimeout(() => { slowPreview.value = true }, 8000)
   try {
     const { data } = await api.get(`${projectEndpoint}/${projectId}/file`, {
       params: { filename },
@@ -168,7 +174,6 @@ watch([() => activeProject.value?.id, selectedFile], async ([projectId, filename
     })
     if (!controller.signal.aborted) {
       fileContent.value = data
-      viewerTimeout = setTimeout(() => showViewerError(), 30000)
     }
   } catch (error) {
     if (!controller.signal.aborted) showViewerError(errorMessage(error, 'Could not open this KiCad file.'))
@@ -176,25 +181,27 @@ watch([() => activeProject.value?.id, selectedFile], async ([projectId, filename
 })
 
 function showViewerError(detail = 'The viewer could not render this file. Try opening it in KiCad.') {
-  clearTimeout(viewerTimeout)
+  clearTimeout(slowPreviewTimer)
   viewerStatus.value = 'error'
   viewerError.value = detail
 }
 
-function sendFile(event) {
-  if (event.target !== viewerFrame.value) return
+watch([fileContent, frameReady], ([content, initialized]) => {
+  if (!content || !initialized) return
   viewerFrame.value.contentWindow.postMessage({
     type: 'flowmint-kicad-file',
     filename: selectedFile.value,
-    content: fileContent.value,
+    content,
   }, '*') // The sandbox gives the viewer an opaque origin.
-}
+})
 
 function handleViewerStatus(event) {
   if (event.source !== viewerFrame.value?.contentWindow || event.origin !== 'null') return
   if (event.data?.type !== 'flowmint-kicad-status') return
-  if (event.data.status === 'ready') {
-    clearTimeout(viewerTimeout)
+  if (event.data.status === 'initialized') {
+    frameReady.value = true
+  } else if (event.data.status === 'ready') {
+    clearTimeout(slowPreviewTimer)
     viewerStatus.value = 'ready'
   } else if (event.data.status === 'error') {
     showViewerError(event.data.detail)
@@ -207,7 +214,7 @@ onMounted(() => {
 })
 onUnmounted(() => {
   window.removeEventListener('message', handleViewerStatus)
-  clearTimeout(viewerTimeout)
+  clearTimeout(slowPreviewTimer)
 })
 </script>
 

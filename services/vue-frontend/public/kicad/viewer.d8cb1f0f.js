@@ -1,7 +1,6 @@
 // KiCanvas stores viewer preferences in localStorage, which an opaque frame
 // cannot access. Keep those preferences in memory for this frame instead.
 const preferences = new Map()
-const bundleUrl = document.querySelector('script[data-kicanvas-bundle]').src
 Object.defineProperty(window, 'localStorage', {
   value: {
     getItem: key => preferences.get(String(key)) ?? null,
@@ -9,6 +8,11 @@ Object.defineProperty(window, 'localStorage', {
     removeItem: key => preferences.delete(String(key)),
   },
 })
+
+// Deferred scripts have run by this point; don't wait for optional font downloads.
+window.addEventListener('DOMContentLoaded', () => {
+  window.parent.postMessage({ type: 'flowmint-kicad-status', status: 'initialized' }, '*')
+}, { once: true })
 
 // The sandboxed frame receives one authenticated file as text, never as markup.
 window.addEventListener('message', event => {
@@ -18,10 +22,16 @@ window.addEventListener('message', event => {
   const report = (status, detail) => {
     window.parent.postMessage({ type: 'flowmint-kicad-status', status, detail }, event.origin)
   }
-  if (!customElements.get('kicanvas-embed') || !document.createElement('canvas').getContext('webgl2')) {
+  if (!customElements.get('kicanvas-embed')) {
+    report('error', 'The KiCad viewer did not load. Reload the page and try again.')
+    return
+  }
+  const context = document.createElement('canvas').getContext('webgl2')
+  if (!context) {
     report('error', 'The viewer requires WebGL 2. Try a browser with hardware acceleration enabled.')
     return
   }
+  context.getExtension('WEBGL_lose_context')?.loseContext()
 
   const viewer = document.createElement('kicanvas-embed')
   viewer.setAttribute('controls', 'full')
@@ -37,12 +47,5 @@ window.addEventListener('message', event => {
     report(viewer.hasAttribute('loaded') ? 'ready' : 'error')
   })
   observer.observe(viewer, { attributes: true, attributeFilter: ['loading', 'loaded'] })
-  // Browser extensions can reject promises inside this frame too. Only report
-  // asynchronous failures whose stack actually includes the viewer bundle.
-  window.addEventListener('unhandledrejection', ({ reason }) => {
-    if (typeof reason?.stack === 'string' && reason.stack.includes(bundleUrl + ':')) {
-      report('error')
-    }
-  })
   document.body.append(viewer)
 })
