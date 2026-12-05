@@ -68,8 +68,17 @@
           </div>
         </div>
         <p v-else-if="viewerError" class="viewer-message error" role="alert">{{ viewerError }}</p>
+        <PcbPreview
+          v-if="selectedFile && isPcb && !viewerError"
+          :key="activeProject.id + ':' + selectedFile"
+          :content="fileContent"
+          :class="{ opening: viewerStatus !== 'ready' }"
+          @stage="viewerStatus = $event"
+          @ready="showViewerReady"
+          @error="showViewerError"
+        />
         <iframe
-          v-if="selectedFile && !viewerError"
+          v-else-if="selectedFile && !viewerError"
           :key="activeProject.id + ':' + selectedFile"
           ref="viewerFrame"
           :title="'KiCad viewer for ' + selectedFile"
@@ -84,7 +93,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import api from '@/utils/api'
 
 const projectEndpoint = '/api/bom/projects'
@@ -92,6 +101,7 @@ const viewerUrl = import.meta.env.BASE_URL + 'kicad/viewer.html'
 const projects = ref([])
 const activeProject = ref(null)
 const selectedFile = ref('')
+const isPcb = computed(() => selectedFile.value.endsWith('.kicad_pcb'))
 const fileInput = ref(null)
 const projectName = ref('')
 const viewerFrame = ref(null)
@@ -107,6 +117,13 @@ const viewerStatus = ref('')
 const viewerError = ref('')
 const slowPreview = ref(false)
 let slowPreviewTimer
+const PcbPreview = defineAsyncComponent({
+  loader: () => import('./pcb/PcbPreview.vue'),
+  onError(_error, _retry, fail) {
+    if (isPcb.value) showViewerError('The PCB viewer could not start. Reload the page and try again.')
+    fail()
+  },
+})
 // Files are immutable and this cache lives only as long as this workspace view.
 const previewCache = new Map()
 const maxCachedCharacters = 8 * 1024 * 1024
@@ -116,6 +133,7 @@ const previewStage = computed(() => ({
   downloading: `Downloading ${selectedFile.value}…`,
   starting: 'Starting the KiCad viewer…',
   parsing: 'Reading the KiCad file…',
+  geometry: 'Preparing board layers…',
   rendering: 'Rendering the preview…',
 })[viewerStatus.value])
 
@@ -246,8 +264,13 @@ function showViewerError(detail = 'The viewer could not render this file. Try op
   viewerError.value = detail
 }
 
+function showViewerReady() {
+  clearTimeout(slowPreviewTimer)
+  viewerStatus.value = 'ready'
+}
+
 watch([fileContent, frameReady], ([content, initialized]) => {
-  if (!content || !initialized) return
+  if (isPcb.value || !content || !initialized) return
   viewerStatus.value = 'parsing'
   viewerFrame.value.contentWindow.postMessage({
     type: 'flowmint-kicad-file',
@@ -264,8 +287,7 @@ function handleViewerStatus(event) {
   } else if (event.data.status === 'rendering') {
     viewerStatus.value = 'rendering'
   } else if (event.data.status === 'ready') {
-    clearTimeout(slowPreviewTimer)
-    viewerStatus.value = 'ready'
+    showViewerReady()
   } else if (event.data.status === 'error') {
     showViewerError(event.data.detail)
   }
@@ -323,14 +345,14 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .file-select select { width: 100%; }
 .viewport { position: relative; min-height: 12rem; background: #171a20; }
 .empty, .viewer-message { display: grid; place-items: center; padding: 1rem; }
-.viewer-message { position: absolute; inset: 0; text-align: center; }
+.viewer-message { position: absolute; inset: 0; text-align: center; z-index: 1; }
 .preview-progress { display: grid; gap: .65rem; width: min(100%, 19rem); }
 .preview-progress progress { width: 100%; height: .65rem; accent-color: var(--mint); }
 .preview-progress [role="status"] { color: var(--text); }
 .download-progress { font-variant-numeric: tabular-nums; }
 .error { color: #fca5a5; }
 iframe { display: block; width: 100%; height: clamp(25rem, 65vh, 52rem); border: 0; }
-iframe.opening { visibility: hidden; }
+.opening { visibility: hidden; }
 @media (max-width: 680px) {
   .workspace { grid-template-columns: minmax(0, 1fr); }
   .project-list { max-height: 11rem; overflow-y: auto; }
