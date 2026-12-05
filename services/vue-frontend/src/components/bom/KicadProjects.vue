@@ -53,9 +53,20 @@
       </div>
       <div class="viewport" :class="{ empty: !selectedFile || viewerError }">
         <p v-if="!activeProject && !loadingProjects">Upload a KiCad project to view its board here.</p>
-        <p v-else-if="viewerStatus === 'loading'" class="viewer-message" role="status">
-          {{ slowPreview ? 'Still opening' : 'Opening' }} {{ selectedFile }}…
-        </p>
+        <div v-else-if="previewStage" class="viewer-message">
+          <div class="preview-progress">
+            <p role="status">{{ previewStage }}</p>
+            <progress
+              aria-label="KiCad preview progress"
+              :value="downloadTotal ? downloadedBytes : undefined"
+              :max="downloadTotal || 1"
+            ></progress>
+            <p v-if="viewerStatus === 'downloading' && downloadedBytes" class="download-progress">
+              {{ downloadTotal ? Math.floor(downloadedBytes / downloadTotal * 100) + '%' : formatBytes(downloadedBytes) + ' downloaded' }}
+            </p>
+            <p v-if="slowPreview">Large files can take longer to open.</p>
+          </div>
+        </div>
         <p v-else-if="viewerError" class="viewer-message error" role="alert">{{ viewerError }}</p>
         <iframe
           v-if="selectedFile && !viewerError"
@@ -86,6 +97,8 @@ const projectName = ref('')
 const viewerFrame = ref(null)
 const frameReady = ref(false)
 const fileContent = ref('')
+const downloadedBytes = ref(0)
+const downloadTotal = ref(0)
 const loadingProjects = ref(true)
 const listFailed = ref(false)
 const uploading = ref(false)
@@ -94,6 +107,34 @@ const viewerStatus = ref('')
 const viewerError = ref('')
 const slowPreview = ref(false)
 let slowPreviewTimer
+// Files are immutable and this cache lives only as long as this workspace view.
+const previewCache = new Map()
+const maxCachedCharacters = 8 * 1024 * 1024
+let cachedCharacters = 0
+
+const previewStage = computed(() => ({
+  downloading: `Downloading ${selectedFile.value}…`,
+  starting: 'Starting the KiCad viewer…',
+  parsing: 'Reading the KiCad file…',
+  rendering: 'Rendering the preview…',
+})[viewerStatus.value])
+
+function formatBytes(bytes) {
+  return bytes < 1024 * 1024
+    ? `${Math.round(bytes / 1024)} KiB`
+    : `${(bytes / (1024 * 1024)).toFixed(1)} MiB`
+}
+
+function rememberPreview(key, content) {
+  if (content.length > maxCachedCharacters) return
+  while (cachedCharacters + content.length > maxCachedCharacters || previewCache.size >= 4) {
+    const oldest = previewCache.keys().next().value
+    cachedCharacters -= previewCache.get(oldest).length
+    previewCache.delete(oldest)
+  }
+  previewCache.set(key, content)
+  cachedCharacters += content.length
+}
 
 const viewableFiles = computed(() => activeProject.value?.files.filter(
   file => file.endsWith('.kicad_pcb') || file.endsWith('.kicad_sch'),
@@ -160,19 +201,38 @@ watch([() => activeProject.value?.id, selectedFile], async ([projectId, filename
   frameReady.value = false
   fileContent.value = ''
   viewerError.value = ''
+  downloadedBytes.value = 0
+  downloadTotal.value = 0
   if (!projectId || !filename) return
 
+  const cacheKey = `${projectId}:${filename}`
+  slowPreviewTimer = setTimeout(() => { slowPreview.value = true }, 8000)
+  const cached = previewCache.get(cacheKey)
+  if (cached !== undefined) {
+    previewCache.delete(cacheKey)
+    previewCache.set(cacheKey, cached)
+    viewerStatus.value = 'starting'
+    fileContent.value = cached
+    return
+  }
   const controller = new AbortController()
   onCleanup(() => controller.abort())
-  viewerStatus.value = 'loading'
-  slowPreviewTimer = setTimeout(() => { slowPreview.value = true }, 8000)
+  viewerStatus.value = 'downloading'
   try {
     const { data } = await api.get(`${projectEndpoint}/${projectId}/file`, {
       params: { filename },
       responseType: 'text',
       signal: controller.signal,
+      onDownloadProgress({ loaded, total, lengthComputable }) {
+        if (controller.signal.aborted || viewerStatus.value !== 'downloading') return
+        downloadedBytes.value = loaded
+        downloadTotal.value = lengthComputable && total >= loaded ? total : 0
+      },
     })
     if (!controller.signal.aborted) {
+      downloadTotal.value = 0
+      viewerStatus.value = 'starting'
+      rememberPreview(cacheKey, data)
       fileContent.value = data
     }
   } catch (error) {
@@ -188,6 +248,7 @@ function showViewerError(detail = 'The viewer could not render this file. Try op
 
 watch([fileContent, frameReady], ([content, initialized]) => {
   if (!content || !initialized) return
+  viewerStatus.value = 'parsing'
   viewerFrame.value.contentWindow.postMessage({
     type: 'flowmint-kicad-file',
     filename: selectedFile.value,
@@ -200,6 +261,8 @@ function handleViewerStatus(event) {
   if (event.data?.type !== 'flowmint-kicad-status') return
   if (event.data.status === 'initialized') {
     frameReady.value = true
+  } else if (event.data.status === 'rendering') {
+    viewerStatus.value = 'rendering'
   } else if (event.data.status === 'ready') {
     clearTimeout(slowPreviewTimer)
     viewerStatus.value = 'ready'
@@ -261,6 +324,10 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .viewport { position: relative; min-height: 12rem; background: #171a20; }
 .empty, .viewer-message { display: grid; place-items: center; padding: 1rem; }
 .viewer-message { position: absolute; inset: 0; text-align: center; }
+.preview-progress { display: grid; gap: .65rem; width: min(100%, 19rem); }
+.preview-progress progress { width: 100%; height: .65rem; accent-color: var(--mint); }
+.preview-progress [role="status"] { color: var(--text); }
+.download-progress { font-variant-numeric: tabular-nums; }
 .error { color: #fca5a5; }
 iframe { display: block; width: 100%; height: clamp(25rem, 65vh, 52rem); border: 0; }
 iframe.opening { visibility: hidden; }

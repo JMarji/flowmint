@@ -41,11 +41,14 @@ window.addEventListener('message', event => {
   source.textContent = content
   viewer.append(source)
 
+  viewer.addEventListener('flowmint-kicad-first-frame', () => report('ready'), { once: true })
+  viewer.addEventListener('flowmint-kicad-render-error', () => report('error'), { once: true })
   const observer = new MutationObserver(() => {
     if (viewer.hasAttribute('loading')) return
     observer.disconnect()
-    report(viewer.hasAttribute('loaded') ? 'ready' : 'error')
+    if (!viewer.hasAttribute('loaded')) report('error')
   })
   observer.observe(viewer, { attributes: true, attributeFilter: ['loading', 'loaded'] })
+  viewer.addEventListener('flowmint-kicad-parsed', () => report('rendering'), { once: true })
   document.body.append(viewer)
 })
