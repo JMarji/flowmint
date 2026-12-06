@@ -73,6 +73,7 @@
           :key="activeProject.id + ':' + selectedFile"
           :content="fileContent"
           :class="{ opening: viewerStatus !== 'ready' }"
+          @bom="boardBom = $event"
           @stage="viewerStatus = $event"
           @ready="showViewerReady"
           @error="showViewerError"
@@ -88,6 +89,7 @@
           :class="{ opening: viewerStatus !== 'ready' }"
         ></iframe>
       </div>
+      <BoardBom v-if="boardBom" :bom="boardBom" :filename="selectedFile" @use-csv="emit('useBom', $event)" />
     </div>
   </section>
 </template>
@@ -95,7 +97,9 @@
 <script setup>
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import api from '@/utils/api'
+import BoardBom from './pcb/BoardBom.vue'
 
+const emit = defineEmits(['useBom'])
 const projectEndpoint = '/api/bom/projects'
 const viewerUrl = import.meta.env.BASE_URL + 'kicad/viewer.html'
 const projects = ref([])
@@ -107,6 +111,7 @@ const projectName = ref('')
 const viewerFrame = ref(null)
 const frameReady = ref(false)
 const fileContent = ref('')
+const boardBom = ref(null)
 const downloadedBytes = ref(0)
 const downloadTotal = ref(0)
 const loadingProjects = ref(true)
@@ -218,6 +223,7 @@ watch([() => activeProject.value?.id, selectedFile], async ([projectId, filename
   slowPreview.value = false
   frameReady.value = false
   fileContent.value = ''
+  boardBom.value = null
   viewerError.value = ''
   downloadedBytes.value = 0
   downloadTotal.value = 0

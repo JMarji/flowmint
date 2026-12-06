@@ -4,14 +4,14 @@
       <div><h1>BOM Stock Check</h1><p>Compare PCB components against live distributor inventory.</p></div>
       <div v-if="results.length" class="summary"><span><strong>{{ inStockCount }}</strong> in stock</span><span class="missing"><strong>{{ results.length-inStockCount }}</strong> unavailable</span></div>
     </header>
-    <KicadProjects />
+    <KicadProjects @use-bom="useBoardBom" />
     <section class="card">
       <div class="row"><div><h2>Import your BOM</h2><p>CSV headers: part number, quantity, reference, description</p></div><button class="link" @click="loadSample">Load sample</button></div>
       <label class="drop" :class="{dragging}" @dragover.prevent="dragging=true" @dragleave="dragging=false" @drop.prevent="onDrop">
         <input type="file" accept=".csv,text/csv" @change="onFile"><i class="pi pi-file-arrow-up"></i><span><strong>Choose a CSV</strong> or drop it here</span><small>Up to 50 line items</small>
       </label>
       <div class="divider"><span>or paste CSV</span></div>
-      <textarea v-model="csvText" rows="6" spellcheck="false" placeholder="part_number,quantity,reference,description&#10;STM32F103C8T6,5,U1,Microcontroller"></textarea>
+      <textarea ref="csvInput" v-model="csvText" rows="6" spellcheck="false" placeholder="part_number,quantity,reference,description&#10;STM32F103C8T6,5,U1,Microcontroller"></textarea>
       <div class="controls">
         <fieldset><legend>Distributors</legend><label><input v-model="providers" type="checkbox" value="mouser"> Mouser</label><label><input v-model="providers" type="checkbox" value="digikey"> DigiKey</label></fieldset>
         <button class="search" :disabled="loading||!csvText.trim()||!providers.length" @click="search"><i :class="`pi ${loading?'pi-spin pi-spinner':'pi-search'}`"></i>{{ loading?'Checking stock…':'Check stock' }}</button>
@@ -27,11 +27,18 @@
 </template>
 
 <script setup>
-import {computed,ref} from 'vue'
+import {computed,nextTick,ref} from 'vue'
 import api from '@/utils/api'
 import BomResultsList from '@/components/bom/BomResultsList.vue'
 import KicadProjects from '@/components/bom/KicadProjects.vue'
 const csvText=ref(''),providers=ref(['mouser','digikey']),results=ref([]),warnings=ref([]),checkedAt=ref(''),loading=ref(false),error=ref(''),dragging=ref(false)
+const csvInput = ref(null)
+async function useBoardBom(csv) {
+  csvText.value = csv
+  error.value = ''
+  await nextTick()
+  csvInput.value?.focus()
+}
 const inStockCount=computed(()=>results.value.filter(x=>x.in_stock).length)
 const parseRow=line=>{const out=[];let value='',quoted=false;for(let i=0;i<line.length;i++){const c=line[i];if(c==='"'&&quoted&&line[i+1]==='"'){value+='"';i++}else if(c==='"')quoted=!quoted;else if(c===','&&!quoted){out.push(value.trim());value=''}else value+=c}out.push(value.trim());return out}
 const normalize=value=>value.toLowerCase().replace(/[^a-z0-9]/g,'')
@@ -39,7 +46,38 @@ const parseBom=text=>{const rows=text.replace(/^\uFEFF/,'').split(/\r?\n/).filte
 const readFile=file=>{if(!file)return;if(file.size>1048576){error.value='CSV files must be smaller than 1 MB.';return}const reader=new FileReader();reader.onload=()=>{csvText.value=String(reader.result||'');error.value=''};reader.onerror=()=>error.value='The CSV could not be read.';reader.readAsText(file)}
 const onFile=e=>readFile(e.target.files?.[0]);const onDrop=e=>{dragging.value=false;readFile(e.dataTransfer.files?.[0])}
 const loadSample=()=>csvText.value='part_number,quantity,reference,description\nSTM32F103C8T6,5,U1,32-bit microcontroller\nGRM188R71C104KA01D,20,"C1,C2,C3",100nF ceramic capacitor\nSN74LVC1G14DBVR,8,U2-U9,Schmitt-trigger inverter'
-const search=async()=>{error.value='';let items;try{items=parseBom(csvText.value)}catch(e){error.value=e.message;return}loading.value=true;try{const {data}=await api.post('/api/bom/search',{items,providers:providers.value});results.value=data.items;warnings.value=Object.entries(data.provider_errors||{}).map(([name,message])=>`${name==='mouser'?'Mouser':'DigiKey'}: ${message}`);checkedAt.value=new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}catch(e){error.value=e.response?.data?.detail||'Stock lookup failed. Please try again.'}finally{loading.value=false}}
+
+// A stock result only needs a short label; keep the full references in the CSV.
+const stockLabel = value => value.length > 500 ? value.slice(0, 499) + '…' : value
+
+async function search() {
+  error.value = ''
+  let items
+  try {
+    items = parseBom(csvText.value).map(item => ({
+      ...item,
+      reference: stockLabel(item.reference),
+      description: stockLabel(item.description),
+    }))
+  } catch (e) {
+    error.value = e.message
+    return
+  }
+  loading.value = true
+  try {
+    const { data } = await api.post('/api/bom/search', { items, providers: providers.value })
+    results.value = data.items
+    warnings.value = Object.entries(data.provider_errors || {}).map(([name, message]) =>
+      `${name === 'mouser' ? 'Mouser' : 'DigiKey'}: ${message}`,
+    )
+    checkedAt.value = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  } catch (e) {
+    const detail = e.response?.data?.detail
+    error.value = typeof detail === 'string' ? detail : 'Stock lookup failed. Please try again.'
+  } finally {
+    loading.value = false
+  }
+}
 </script>
 
 <style scoped>

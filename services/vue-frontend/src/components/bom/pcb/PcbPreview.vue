@@ -33,7 +33,7 @@ import {
 import { MapControls } from 'three/addons/controls/MapControls.js'
 
 const props = defineProps({ content: { type: String, default: '' } })
-const emit = defineEmits(['stage', 'ready', 'error'])
+const emit = defineEmits(['bom', 'stage', 'ready', 'error'])
 const viewport = ref(null)
 const side = ref('front')
 const layers = ref([])
@@ -251,6 +251,7 @@ onMounted(() => {
     }
     worker.onmessage = ({ data }) => {
       if (data.stage) {
+        emit('bom', data.bom)
         emit('stage', data.stage)
         return
       }
