@@ -28,14 +28,17 @@
           <tr><th>References</th><th>Qty</th><th>Part number</th><th>Value</th><th>Footprint</th></tr>
         </thead>
         <tbody>
-          <tr v-for="(row, index) in bom.rows" :key="index">
+          <tr v-for="({ row, passive }, index) in annotatedRows" :key="index">
             <td>{{ row.reference || '—' }}</td>
             <td>{{ row.quantity }}</td>
             <td>
               <span :class="{ 'bom-warning': !row.part_number }">{{ row.part_number || 'Missing MPN' }}</span>
               <small v-if="row.manufacturer">{{ row.manufacturer }}</small>
             </td>
-            <td>{{ row.value || '—' }}</td>
+            <td>
+              {{ row.value || passive?.nominal || '—' }}
+              <small v-if="passive" class="passive-tag">Passive · {{ passive.label }}</small>
+            </td>
             <td>{{ row.footprint || '—' }}</td>
           </tr>
         </tbody>
@@ -47,6 +50,7 @@
 <script setup>
 import { computed } from 'vue'
 import { boardBomCsv } from './boardBom.js'
+import { identifyPassive } from '../passiveParts.js'
 
 const props = defineProps({
   bom: { type: Object, required: true },
@@ -56,6 +60,7 @@ const emit = defineEmits(['useCsv'])
 const componentCount = computed(() => props.bom.rows.reduce((total, row) => total + row.quantity, 0))
 const missingCount = computed(() => props.bom.rows.filter(row => !row.part_number).length)
 const skippedCount = computed(() => props.bom.skipped.doNotPopulate + props.bom.skipped.excludedFromBom)
+const annotatedRows = computed(() => props.bom.rows.map(row => ({ row, passive: identifyPassive(row) })))
 
 function downloadCsv() {
   const url = URL.createObjectURL(new Blob([boardBomCsv(props.bom.rows, { spreadsheet: true })], { type: 'text/csv;charset=utf-8' }))
@@ -74,6 +79,7 @@ h3 { margin: 0; font-size: 1rem; }
 p, small { color: var(--text-muted); font-size: .8rem; }
 p { margin: .3rem 0; }
 small { display: block; }
+.passive-tag { width: fit-content; padding: .15rem .35rem; margin-top: .25rem; border-radius: .25rem; background: var(--mint-dim); color: var(--mint); }
 button { padding: .4rem .55rem; border: 1px solid var(--border); border-radius: .45rem; background: var(--surface-2); color: var(--text); cursor: pointer; font-size: .8rem; }
 button:last-child { color: var(--mint); background: var(--mint-dim); }
 .bom-warning { color: #fcd34d; }

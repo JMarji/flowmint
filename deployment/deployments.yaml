@@ -126,6 +126,30 @@ spec:
                   key: PLAID_ENV
             - name: FRONTEND_ORIGINS
               value: "https://flowmint.tradepapi.io"
+            - name: MOUSER_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: flowmint-secrets
+                  key: MOUSER_API_KEY
+                  optional: true
+            - name: DIGIKEY_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: flowmint-secrets
+                  key: DIGIKEY_CLIENT_ID
+                  optional: true
+            - name: DIGIKEY_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: flowmint-secrets
+                  key: DIGIKEY_CLIENT_SECRET
+                  optional: true
+            - name: DIGIKEY_ACCESS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: flowmint-secrets
+                  key: DIGIKEY_ACCESS_TOKEN
+                  optional: true
             - name: ENV
               value: "production"
             - name: ANTHROPIC_API_KEY
